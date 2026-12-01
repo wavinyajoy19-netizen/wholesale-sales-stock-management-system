@@ -32,6 +32,33 @@ function historyValidDate(string $value, string $fallback): string
         : $fallback;
 }
 
+function historyPaymentStatus(array $sale): string
+{
+    $balance = (float)($sale['balance'] ?? 0);
+    $amountPaid = (float)($sale['amount_paid'] ?? 0);
+
+    if ($balance <= 0) {
+        return 'Paid';
+    }
+
+    if ($amountPaid > 0) {
+        return 'Partially Paid';
+    }
+
+    return 'Unpaid';
+}
+
+function historyPaymentLabel(string $method): string
+{
+    return match (strtolower(trim($method))) {
+        'cash' => 'Cash',
+        'mpesa' => 'M-Pesa',
+        'hashpay' => 'HashPay',
+        '' => 'Unknown',
+        default => ucfirst(str_replace('_', ' ', $method))
+    };
+}
+
 $startDate = historyValidDate(
     $_GET['start_date'] ?? date('Y-m-01'),
     date('Y-m-01')
@@ -49,7 +76,7 @@ if ($startDate > $endDate) {
 $search = trim($_GET['search'] ?? '');
 $paymentMethod = $_GET['payment_method'] ?? '';
 
-if (!in_array($paymentMethod, ['cash', 'mpesa'], true)) {
+if (!in_array($paymentMethod, ['cash', 'mpesa', 'hashpay'], true)) {
     $paymentMethod = '';
 }
 
@@ -82,6 +109,7 @@ if ($search !== '') {
     $params[] = $term;
 }
 
+/* Filter by payment method */
 if ($paymentMethod !== '') {
     $where .= " AND s.payment_method = ?";
     $params[] = $paymentMethod;
@@ -133,7 +161,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
 
     $output = fopen('php://output', 'w');
 
-    // Helps Microsoft Excel display text correctly.
     fwrite($output, "\xEF\xBB\xBF");
 
     fputcsv($output, [
@@ -142,6 +169,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
         'Customer',
         'Cashier',
         'Payment Method',
+        'Payment Status',
         'M-Pesa Reference',
         'Total Amount (KSh)',
         'Amount Paid (KSh)',
@@ -153,7 +181,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
         $customerName = $sale['customer_name'] ?: 'Walk-in Customer';
         $cashierName = $sale['cashier_name'] ?? 'Unknown';
 
-        // Protect spreadsheet text fields from formula execution.
         $safeText = static function ($value): string {
             $value = (string)$value;
 
@@ -169,7 +196,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
             $safeText($sale['sale_date']),
             $safeText($customerName),
             $safeText($cashierName),
-            strtoupper((string)$sale['payment_method']),
+            historyPaymentLabel((string)$sale['payment_method']),
+            historyPaymentStatus($sale),
             $safeText($sale['mpesa_reference'] ?: ''),
             number_format((float)$sale['total_amount'], 2, '.', ''),
             number_format((float)$sale['amount_paid'], 2, '.', ''),
@@ -332,6 +360,31 @@ require_once 'includes/header.php';
     color: #1e40af;
 }
 
+.payment-hashpay {
+    background: #ede9fe;
+    color: #6d28d9;
+}
+
+.payment-unknown {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.status-paid {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.status-partial {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.status-unpaid {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
 .balance-due {
     color: #dc2626 !important;
     font-weight: 700;
@@ -461,6 +514,11 @@ require_once 'includes/header.php';
                     <?= $paymentMethod === 'mpesa' ? 'selected' : '' ?>>
                     M-Pesa
                 </option>
+
+                <option value="hashpay"
+                    <?= $paymentMethod === 'hashpay' ? 'selected' : '' ?>>
+                    HashPay
+                </option>
             </select>
         </div>
 
@@ -487,7 +545,6 @@ require_once 'includes/header.php';
         <?= count($sales) ?> transaction(s) found.
     </div>
 
-    <!-- CSV Export Button -->
     <div style="margin-bottom: 16px;">
         <a class="history-button"
            href="sales_history.php?<?= historyEscape(http_build_query([
@@ -516,6 +573,7 @@ require_once 'includes/header.php';
                     <?php endif; ?>
 
                     <th>Payment Method</th>
+                    <th>Payment Status</th>
                     <th>M-Pesa Reference</th>
                     <th>Total (KSh)</th>
                     <th>Amount Paid (KSh)</th>
@@ -529,7 +587,7 @@ require_once 'includes/header.php';
                 <?php if (!$sales): ?>
 
                     <tr>
-                        <td colspan="<?= $isCashier ? 9 : 10 ?>"
+                        <td colspan="<?= $isCashier ? 10 : 11 ?>"
                             class="history-empty">
                             No sales transactions found.
                         </td>
@@ -564,15 +622,32 @@ require_once 'includes/header.php';
                             <?php endif; ?>
 
                             <td>
-                                <?php if ($sale['payment_method'] === 'mpesa'): ?>
-                                    <span class="payment-label payment-mpesa">
-                                        M-Pesa
-                                    </span>
-                                <?php else: ?>
-                                    <span class="payment-label payment-cash">
-                                        Cash
-                                    </span>
-                                <?php endif; ?>
+                                <?php
+                                    $method = strtolower(trim((string)$sale['payment_method']));
+                                    $methodClass = match ($method) {
+                                        'cash' => 'payment-cash',
+                                        'mpesa' => 'payment-mpesa',
+                                        'hashpay' => 'payment-hashpay',
+                                        default => 'payment-unknown'
+                                    };
+                                ?>
+                                <span class="payment-label <?= $methodClass ?>">
+                                    <?= historyEscape(historyPaymentLabel((string)$sale['payment_method'])) ?>
+                                </span>
+                            </td>
+
+                            <td>
+                                <?php
+                                    $paymentStatus = historyPaymentStatus($sale);
+                                    $statusClass = match ($paymentStatus) {
+                                        'Paid' => 'status-paid',
+                                        'Partially Paid' => 'status-partial',
+                                        default => 'status-unpaid'
+                                    };
+                                ?>
+                                <span class="payment-label <?= $statusClass ?>">
+                                    <?= historyEscape($paymentStatus) ?>
+                                </span>
                             </td>
 
                             <td>

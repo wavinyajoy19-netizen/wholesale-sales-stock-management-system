@@ -26,3 +26,5 @@ uploads/
 includes/db.php
 includes/hashpay_config.php
 test_connection.php
+test_sms.php
+includes/hashsms_config.php
